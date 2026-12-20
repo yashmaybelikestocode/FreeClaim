@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.zip
+*.xpi
+.web-extension-id
+web-ext-artifacts/
+dist/
+_to_delete/

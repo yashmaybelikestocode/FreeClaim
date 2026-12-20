@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>FreeClaim</h1>
+      <p id="last">Never run</p>
+    </div>
+    <button id="run">Run now</button>
+  </header>
+
+  <section id="platforms"></section>
+
+  <h2>History <span id="count"></span></h2>
+  <ul id="history"><li class="empty">Nothing claimed yet.</li></ul>
+
+  <footer>
+    <label><input type="checkbox" id="showWindows"> Show claim windows (debug)</label>
+    <button id="perm" hidden>Allow site access</button>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>
