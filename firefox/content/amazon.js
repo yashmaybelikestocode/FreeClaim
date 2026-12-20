@@ -43,6 +43,7 @@ async function claimOffer(job) {
     store = text.match(/\bon (GOG(?:\.com)?|Epic Games(?: Store)?|Legacy Games|Microsoft Store|Xbox|Amazon Games(?: App)?|Battle\.net|EA app|Ubisoft Connect)\b/i)?.[1] || store;
 
     if (signedOut()) return report(job, { status: 'login', title });
+    if (!clicked && /no longer available|offer (has )?ended|this offer is over|offer expired/i.test(text)) return report(job, { status: 'expired', title, store });
     if (!clicked && /^\s*in-game (content|loot)\s*$/im.test(text)) return report(job, { status: 'skip' }); // loot, not a game
     if (findButton(/^link (game )?account$/i)) return report(job, { status: 'needs-linking', title, store });
 

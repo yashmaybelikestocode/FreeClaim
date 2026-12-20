@@ -10,13 +10,32 @@
       <h1>FreeClaim</h1>
       <p id="last">Never run</p>
     </div>
-    <button id="run">Run now</button>
+    <button id="run" class="secondary">Run now</button>
   </header>
+
+  <label class="auto" id="autoRow">
+    <span>
+      <strong>Auto-claim</strong>
+      <small id="autoHint">Claims by itself every 12 hours while the browser is open</small>
+    </span>
+    <input type="checkbox" id="auto" class="switch">
+  </label>
 
   <section id="platforms"></section>
 
-  <h2>History <span id="count"></span></h2>
-  <ul id="history"><li class="empty">Nothing claimed yet.</li></ul>
+  <nav class="tabs">
+    <button data-tab="needs" class="tab">Needs you <span id="nNeeds"></span></button>
+    <button data-tab="claimed" class="tab">Claimed <span id="nClaimed"></span></button>
+    <button data-tab="all" class="tab">All <span id="nAll"></span></button>
+    <select id="sort" title="Sort">
+      <option value="new">Newest</option>
+      <option value="old">Oldest</option>
+      <option value="ending">Ending soon</option>
+      <option value="platform">Store</option>
+      <option value="name">Name</option>
+    </select>
+  </nav>
+  <ul id="history"></ul>
 
   <footer>
     <label><input type="checkbox" id="showWindows"> Show claim windows (debug)</label>

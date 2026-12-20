@@ -73,11 +73,11 @@ Not supported. Safari needs extensions packaged through Xcode and the App Store.
    - gog.com
    - store.steampowered.com
    - luna.amazon.com (your Prime account)
-2. Click the FreeClaim icon, then **Run now**.
-3. Any store still showing a yellow **Sign in…** link isn't signed in yet. Click the link, sign in, then press **Run now** again.
-4. For Prime games that go to Epic, link your Epic account on Luna once. Until you do, those games show as **Link account**.
+2. Click the FreeClaim icon and make sure **Auto-claim** is switched **on** (it is by default). Switching it on also runs a check straight away.
+3. Any store still showing a yellow **Sign in…** link isn't signed in yet. Click the link, sign in, then press **Run now**.
+4. For Prime games that go to Epic, link your Epic account on Luna once. Until you do, those games show as **Needs you · link account**.
 
-After that you don't need to do anything. FreeClaim runs by itself.
+After that you don't need to press anything. With Auto-claim on, FreeClaim checks when the browser starts and every 12 hours while it's open.
 
 ---
 
@@ -92,19 +92,28 @@ After that you don't need to do anything. FreeClaim runs by itself.
 
 - It runs about 2 minutes after the browser starts, then every 12 hours while the browser is open. It never runs more than once every 6 hours by itself.
 - It uses the accounts you're already signed into in that browser. It never sees or stores your passwords.
-- It **never solves captchas**. If Epic shows one, the game is marked **Needs you** in the history so you can claim it by hand.
+- It **never solves captchas**. If Epic shows one, the game goes into the **Needs you** tab. Claim it yourself with the **Claim it** button; on the next run FreeClaim only *checks* the store page (it never opens checkout again for that game), and once the game is in your library it moves to **Claimed by you**. You can also press **I claimed it** to move it straight away.
+- If a store gets stuck, FreeClaim gives up on that store after 6 minutes and moves on to the next one.
 - It only clicks *Place Order* when the game is $0 in Epic's own data **and** the checkout total shows no money.
 - Games already claimed or owned are remembered, so they aren't opened again.
 
-### History statuses
+### The popup
+
+- **Auto-claim switch.** On means it keeps running by itself; the line under it says when the next check is.
+- **Run now.** Checks everything immediately.
+- **Needs you / Claimed / All tabs.** Sort any of them by newest, oldest, ending soon, store or name.
 
 | Status | Meaning |
 |---|---|
 | Claimed | Added to your account by FreeClaim |
+| Claimed by you | It needed you, you claimed it, and FreeClaim confirmed it's in your library |
 | Already owned | It was already in your library |
-| Needs you (captcha) | The store asked for a human check. Open the game and claim it yourself |
-| Link account | Prime offer for another store (usually Epic) that needs the accounts linked on Luna |
-| Failed: will retry | Something went wrong; it tries again next run |
+| Needs you · captcha | The store asked for a human check. Press **Claim it**, then FreeClaim confirms it next run |
+| Needs you · link account | Prime offer for another store (usually Epic) that needs the accounts linked on Luna |
+| Needs you · failed | Something went wrong; it tries again next run |
+| Offer ended | The free period ran out before it was claimed |
+
+The toolbar icon shows an **orange number** when games need you, and a **green number** for new claims.
 
 Click a code in the history to copy it. For GOG keys from Prime, redeem the code at gog.com/redeem.
 

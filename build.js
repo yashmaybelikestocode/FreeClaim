@@ -13,7 +13,7 @@ const hosts = [
 const base = {
   manifest_version: 3,
   name: 'FreeClaim',
-  version: '1.0.0',
+  version: '1.1.0',
   description: 'Quietly claims free games from Epic, GOG, Steam and Prime (Amazon Luna) and keeps a history.',
   permissions: ['storage', 'alarms', 'cookies'],
   host_permissions: hosts,
@@ -21,6 +21,7 @@ const base = {
   icons: { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' },
   content_scripts: [
     { matches: ['https://store.epicgames.com/purchase*', 'https://www.epicgames.com/store/purchase*'], js: ['content/common.js', 'content/epic.js'], all_frames: true, run_at: 'document_idle' },
+    { matches: ['https://store.epicgames.com/*/p/*'], js: ['content/common.js', 'content/epic.js'], run_at: 'document_idle' },
     { matches: ['https://luna.amazon.com/*', 'https://gaming.amazon.com/*'], js: ['content/common.js', 'content/amazon.js'], run_at: 'document_idle' },
     { matches: ['https://store.steampowered.com/app/*'], js: ['content/common.js', 'content/steam.js'], run_at: 'document_idle' },
   ],

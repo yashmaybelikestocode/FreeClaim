@@ -5,56 +5,86 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 
 const ALARM = 'freeclaim-run';
-const PERIOD_MIN = 12 * 60;           // check every 12 hours while the browser is open
-const MIN_GAP_MS = 6 * 60 * 60 * 1000; // never auto-run more than once per 6 hours
+const PERIOD_MIN = 12 * 60;                 // check every 12 hours while the browser is open
+const MIN_GAP_MS = 6 * 60 * 60 * 1000;       // automatic runs never closer than 6 hours apart
+const PLATFORM_TIMEOUT_MS = 6 * 60 * 1000;   // one store can never block the others for long
 const DEFAULT_SETTINGS = {
+  auto: true,                                 // the one switch: keep claiming by itself
   enabled: { epic: true, gog: true, steam: true, amazon: true },
-  showWindows: false, // debug: show the claim windows instead of minimizing them
+  showWindows: false,                         // debug: show the claim windows instead of minimizing them
 };
-// statuses that mean "done, don't try again"
-const FINAL = new Set(['claimed', 'owned', 'region-locked', 'not-free']);
+// statuses that need you; they are re-checked on every run
+const ATTENTION = new Set(['captcha', 'needs-linking', 'failed']);
+// statuses that are finished; never touched again
+const DONE = new Set(['claimed', 'claimed-by-you', 'owned', 'region-locked', 'not-free', 'expired']);
 
 class LoginNeeded extends Error {}
 
 // ---------- scheduling ----------
-ext.runtime.onInstalled.addListener(() => schedule(1));
-ext.runtime.onStartup.addListener(() => schedule(2)); // let the browser settle first
+// A fresh start of this script means no run can be in progress (a run is lost if the
+// browser unloads the script mid-way), so clear any stale "running" flag.
+ext.storage.local.set({ running: false });
+
+ext.runtime.onInstalled.addListener(() => applyAuto(true));
+ext.runtime.onStartup.addListener(() => applyAuto(false));
 ext.alarms.onAlarm.addListener(a => { if (a.name === ALARM) runAll(false); });
-function schedule(delayInMinutes) {
-  ext.alarms.create(ALARM, { delayInMinutes, periodInMinutes: PERIOD_MIN });
+
+async function applyAuto(runSoon) {
+  const cfg = await settings();
+  await ext.alarms.clear(ALARM);
+  if (!cfg.auto) return;
+  ext.alarms.create(ALARM, { delayInMinutes: runSoon ? 0.5 : 2, periodInMinutes: PERIOD_MIN });
 }
 
 // ---------- storage helpers ----------
 const get = async (k, d) => (await ext.storage.local.get(k))[k] ?? d;
 const set = obj => ext.storage.local.set(obj);
-const settings = async () => {
+async function settings() {
   const s = await get('settings', {});
   return { ...DEFAULT_SETTINGS, ...s, enabled: { ...DEFAULT_SETTINGS.enabled, ...(s.enabled || {}) } };
-};
-
+}
+async function entry(platform, id) {
+  return (await get('history', [])).find(h => h.key === `${platform}:${id}`);
+}
 async function isDone(platform, id) {
-  const history = await get('history', []);
-  const h = history.find(x => x.key === `${platform}:${id}`);
-  return !!h && FINAL.has(h.status);
+  const h = await entry(platform, id);
+  return !!h && DONE.has(h.status);
 }
 
+// Save what happened to a game. A game that needed you and is now in your library
+// becomes "claimed-by-you"; finished games are never changed again.
 async function record(platform, id, data) {
   const history = await get('history', []);
   const key = `${platform}:${id}`;
   const i = history.findIndex(h => h.key === key);
-  const entry = { key, platform, ...data, time: Date.now() };
-  if (i >= 0) {
-    if (history[i].status === 'claimed' || history[i].status === data.status) return;
-    history[i] = { ...history[i], ...entry };
-  } else {
-    history.unshift(entry);
-  }
+  const prev = i >= 0 ? history[i] : null;
+  if (prev && DONE.has(prev.status)) return;
+
+  let status = data.status;
+  if (prev && ATTENTION.has(prev.status) && status === 'owned') status = 'claimed-by-you';
+  const now = Date.now();
+  const changed = !prev || prev.status !== status;
+  const e = { ...(prev || {}), ...data, key, platform, status, checked: now, time: changed ? now : prev.time };
+  for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
+  if (i >= 0) history[i] = e; else history.unshift(e);
   await set({ history: history.slice(0, 500) });
-  if (data.status === 'claimed') {
-    const unseen = (await get('unseen', 0)) + 1;
-    await set({ unseen });
+  if (status === 'claimed' && changed) await set({ unseen: (await get('unseen', 0)) + 1 });
+  await refreshBadge();
+}
+
+// Badge: orange number = games that need you; otherwise green number = new claims.
+async function refreshBadge() {
+  const history = await get('history', []);
+  const needs = history.filter(h => ATTENTION.has(h.status)).length;
+  const unseen = await get('unseen', 0);
+  if (needs) {
+    ext.action.setBadgeBackgroundColor({ color: '#d97706' });
+    ext.action.setBadgeText({ text: String(needs) });
+  } else if (unseen) {
     ext.action.setBadgeBackgroundColor({ color: '#2ea44f' });
     ext.action.setBadgeText({ text: String(unseen) });
+  } else {
+    ext.action.setBadgeText({ text: '' });
   }
 }
 
@@ -62,17 +92,23 @@ async function record(platform, id, data) {
 let running = false;
 async function runAll(manual) {
   if (running) return;
-  if (!manual && Date.now() - (await get('lastRun', 0)) < MIN_GAP_MS) return;
+  if (!manual) {
+    const cfg = await settings();
+    if (!cfg.auto) return;
+    if (Date.now() - (await get('lastRun', 0)) < MIN_GAP_MS) return;
+  }
   running = true;
-  await set({ running: true });
-  const keepAlive = setInterval(() => ext.runtime.getPlatformInfo(), 20000); // keeps Chrome's worker awake
+  await set({ running: true, runningSince: Date.now() });
+  const keepAlive = setInterval(() => ext.runtime.getPlatformInfo(), 20000); // keeps the worker awake
   const cfg = await settings();
   const status = await get('status', {});
   try {
     for (const [name, fn] of Object.entries(PLATFORMS)) {
       if (!cfg.enabled[name]) continue;
+      status[name] = { state: 'ok', msg: 'Checking…', at: Date.now() };
+      await set({ status });
       try {
-        status[name] = { state: 'ok', msg: await fn(cfg), at: Date.now() };
+        status[name] = { state: 'ok', msg: await withTimeout(fn(cfg), PLATFORM_TIMEOUT_MS), at: Date.now() };
       } catch (e) {
         status[name] = { state: e instanceof LoginNeeded ? 'login' : 'error', msg: e.message || String(e), at: Date.now() };
       }
@@ -80,14 +116,33 @@ async function runAll(manual) {
     }
   } finally {
     clearInterval(keepAlive);
+    for (const w of openWindows) ext.windows.remove(w).catch(() => {});
+    openWindows.clear();
     running = false;
     await set({ running: false, lastRun: Date.now() });
   }
 }
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Took too long, will try again next run')), ms))]);
+}
 
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'run') { runAll(true); sendResponse({ ok: true }); return; }
-  if (msg?.type === 'seen') { set({ unseen: 0 }); ext.action.setBadgeText({ text: '' }); return; }
+  if (msg?.type === 'setAuto') {
+    settings().then(s => set({ settings: { ...s, auto: !!msg.on } })).then(() => applyAuto(false))
+      .then(() => { if (msg.on) runAll(true); });
+    sendResponse({ ok: true });
+    return;
+  }
+  if (msg?.type === 'markClaimed') {
+    get('history', []).then(async history => {
+      const h = history.find(x => x.key === msg.key);
+      if (h && ATTENTION.has(h.status)) { h.status = 'claimed-by-you'; h.time = Date.now(); await set({ history }); await refreshBadge(); }
+    });
+    sendResponse({ ok: true });
+    return;
+  }
+  if (msg?.type === 'seen') { set({ unseen: 0 }).then(refreshBadge); return; }
   if (msg?.type === 'hello' && sender.tab) { // content script asking "do you want me to do anything here?"
     sendResponse({ job: jobs.get(sender.tab.id) || null });
     return;
@@ -101,13 +156,15 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // ---------- hidden window helpers (Epic + Amazon need a real page) ----------
 const jobs = new Map();    // tabId -> job for the content script
 const waiters = new Map(); // tabId -> { jobId, resolve }
+const openWindows = new Set();
 
 async function withHiddenTab(cfg, fn) {
   const win = await ext.windows.create({ url: 'about:blank', state: cfg.showWindows ? 'normal' : 'minimized' });
+  openWindows.add(win.id);
   const tabId = win.tabs[0].id;
   try { await ext.tabs.update(tabId, { muted: true }); } catch { /* not critical */ }
   try { return await fn(tabId); }
-  finally { jobs.delete(tabId); ext.windows.remove(win.id).catch(() => {}); }
+  finally { jobs.delete(tabId); openWindows.delete(win.id); ext.windows.remove(win.id).catch(() => {}); }
 }
 
 async function visit(tabId, url, job, timeoutMs = 60000) {
@@ -125,9 +182,13 @@ async function visit(tabId, url, job, timeoutMs = 60000) {
 }
 
 const country = () => (navigator.language.split('-')[1] || 'US').toUpperCase();
-const summary = (claimed, checked, needsYou = 0) =>
-  (claimed ? `${claimed} claimed` : checked ? `Nothing new (${checked} free right now)` : 'No free games right now') +
-  (needsYou ? ` · ${needsYou} need you (see history)` : '');
+function summary(claimed, checked, needsYou = 0, byYou = 0) {
+  let s = claimed ? `${claimed} claimed` : checked ? `Nothing new (${checked} free right now)` : 'No free games right now';
+  if (byYou) s += ` · ${byYou} confirmed claimed by you`;
+  if (needsYou) s += ` · ${needsYou} need you`;
+  return s;
+}
+const attentionOf = async platform => (await get('history', [])).filter(h => h.platform === platform && ATTENTION.has(h.status));
 
 // ---------- GOG ----------
 async function gog() {
@@ -139,7 +200,6 @@ async function gog() {
   const status = text === '{}' ? 'claimed' : /already claimed/i.test(message) ? 'owned' : null;
   if (!status) return message ? `GOG says: ${message}` : 'No giveaway right now';
 
-  // find the giveaway's name for the history
   let title = 'GOG giveaway', url = 'https://www.gog.com/en/';
   try {
     const html = await (await fetch('https://www.gog.com/en/', { credentials: 'include' })).text();
@@ -170,9 +230,17 @@ async function steam(cfg) {
   })).filter(g => g.appid && !g.appid.includes(',') && g.free);
 
   const owned = new Set((await steamUserData()).rgOwnedApps || []);
-  let claimed = 0, needsYou = 0;
+  let claimed = 0, needsYou = 0, byYou = 0;
+
+  // games that needed you: in your library now? still free?
+  for (const h of await attentionOf('steam')) {
+    const appid = h.key.split(':')[1];
+    if (owned.has(+appid)) { await record('steam', appid, { status: 'owned' }); byYou++; }
+    else if (!games.some(g => g.appid === appid)) await record('steam', appid, { status: 'expired' });
+  }
+
   for (const g of games) {
-    if (owned.has(+g.appid)) { if (!(await isDone('steam', g.appid))) await record('steam', g.appid, { title: g.title, url: g.url, status: 'owned' }); continue; }
+    if (owned.has(+g.appid)) { await record('steam', g.appid, { title: g.title, url: g.url, status: 'owned' }); continue; }
     if (await isDone('steam', g.appid)) continue;
     const sub = g.sub || await steamFreeSub(g.appid);
     if (!sub) { await record('steam', g.appid, { title: g.title, url: g.url, status: 'failed', note: 'No free package found' }); needsYou++; continue; }
@@ -186,7 +254,7 @@ async function steam(cfg) {
     await record('steam', g.appid, { title: g.title, url: g.url, status: ok ? 'claimed' : 'failed' });
     if (ok) claimed++; else needsYou++;
   }
-  return summary(claimed, games.length, needsYou);
+  return summary(claimed, games.length, needsYou, byYou);
 }
 
 async function steamUserData() {
@@ -212,33 +280,49 @@ async function epic(cfg) {
   const cc = country();
   const j = await (await fetch(`https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=${cc}&allowCountries=${cc}`)).json();
   const now = Date.now();
-  const free = (j?.data?.Catalog?.searchStore?.elements || []).filter(e =>
-    e.price?.totalPrice?.discountPrice === 0 &&
-    (e.promotions?.promotionalOffers || []).some(g => (g.promotionalOffers || []).some(o =>
-      Date.parse(o.startDate) <= now && now < Date.parse(o.endDate) && o.discountSetting?.discountPercentage === 0)));
+  const free = [];
+  for (const e of j?.data?.Catalog?.searchStore?.elements || []) {
+    if (e.price?.totalPrice?.discountPrice !== 0) continue;
+    const offer = (e.promotions?.promotionalOffers || []).flatMap(g => g.promotionalOffers || [])
+      .find(o => Date.parse(o.startDate) <= now && now < Date.parse(o.endDate) && o.discountSetting?.discountPercentage === 0);
+    if (!offer) continue;
+    const slug = e.catalogNs?.mappings?.[0]?.pageSlug || e.productSlug || e.urlSlug;
+    free.push({ id: e.id, ns: e.namespace, title: e.title, url: `https://store.epicgames.com/en-US/p/${slug}`, endsAt: Date.parse(offer.endDate) });
+  }
 
+  const attention = await attentionOf('epic');
   const todo = [];
-  for (const e of free) if (!(await isDone('epic', e.id))) todo.push(e);
-  if (!todo.length) return summary(0, free.length);
+  for (const g of free) if (!(await entry('epic', g.id))) todo.push(g); // brand-new free games
+  if (!todo.length && !attention.length) return summary(0, free.length);
 
-  let claimed = 0, needsYou = 0;
+  let claimed = 0, needsYou = 0, byYou = 0;
   await withHiddenTab(cfg, async tabId => {
-    for (const e of todo) {
-      const slug = e.catalogNs?.mappings?.[0]?.pageSlug || e.productSlug || e.urlSlug;
-      const url = `https://store.epicgames.com/en-US/p/${slug}`;
-      const res = await visit(tabId, `https://store.epicgames.com/purchase?offers=1-${e.namespace}-${e.id}`, { platform: 'epic' }, 90000);
+    // 1. games that needed you: just look at the store page; never re-trigger a captcha
+    for (const h of attention) {
+      const id = h.key.split(':')[1];
+      const res = await visit(tabId, h.url, { platform: 'epic', mode: 'check' }, 45000);
+      if (res.status === 'login') throw new LoginNeeded('Sign in at epicgames.com once');
+      if (res.status === 'owned') { await record('epic', id, { status: 'owned' }); byYou++; continue; }
+      const stillFree = free.find(g => g.id === id);
+      if (!stillFree && h.endsAt && Date.now() > h.endsAt) { await record('epic', id, { status: 'expired' }); continue; }
+      if (h.status === 'failed' && stillFree) todo.push(stillFree); // a plain failure is worth another try
+      else needsYou++;
+    }
+    // 2. claim new (and retryable) free games
+    for (const g of todo) {
+      const res = await visit(tabId, `https://store.epicgames.com/purchase?offers=1-${g.ns}-${g.id}`, { platform: 'epic' }, 90000);
       if (res.status === 'timeout' && /\/id\/login/.test(res.finalUrl)) throw new LoginNeeded('Sign in at epicgames.com once');
       const status = res.status === 'timeout' ? 'failed' : res.status;
-      await record('epic', e.id, { title: e.title, url, status, note: res.note });
-      if (status === 'claimed') claimed++; else if (!FINAL.has(status)) needsYou++;
+      await record('epic', g.id, { title: g.title, url: g.url, endsAt: g.endsAt, status, note: res.note });
+      if (status === 'claimed') claimed++; else if (ATTENTION.has(status)) needsYou++;
     }
   });
-  return summary(claimed, free.length, needsYou);
+  return summary(claimed, free.length, needsYou, byYou);
 }
 
 // ---------- Amazon Luna (formerly Prime Gaming) ----------
 async function amazon(cfg) {
-  let claimed = 0, seen = 0, needsYou = 0;
+  let claimed = 0, seen = 0, needsYou = 0, byYou = 0;
   await withHiddenTab(cfg, async tabId => {
     const list = await visit(tabId, 'https://luna.amazon.com/claims/home', { platform: 'amazon', mode: 'list' }, 60000);
     if (list.status === 'login' || /signin|ap\/signin/.test(list.finalUrl || '')) throw new LoginNeeded('Sign in at luna.amazon.com once');
@@ -246,18 +330,26 @@ async function amazon(cfg) {
     if (list.status === 'timeout') throw new Error("Luna claims page didn't load");
     const offers = list.offers || [];
     seen = offers.length;
-    for (const o of offers) {
-      if (await isDone('amazon', o.url)) continue;
+
+    // new offers, plus every offer that still needs you (to see if you've claimed it)
+    const targets = [];
+    for (const o of offers) if (!(await isDone('amazon', o.url))) targets.push(o);
+    for (const h of await attentionOf('amazon')) if (!targets.some(t => t.url === h.url)) targets.push({ url: h.url, title: h.title });
+
+    for (const o of targets) {
+      const before = await entry('amazon', o.url);
       const res = await visit(tabId, o.url, { platform: 'amazon', mode: 'claim' }, 60000);
       if (res.status === 'login') throw new LoginNeeded('Sign in at luna.amazon.com once');
       if (res.status === 'skip') continue; // in-game loot, not a game
       if (!res.title || /difficulties/i.test(res.title)) res.title = o.title;
       const status = res.status === 'timeout' ? 'failed' : res.status;
-      await record('amazon', o.url, { title: res.title || o.title, url: o.url, status, store: res.store, code: res.code });
-      if (status === 'claimed') claimed++; else if (!FINAL.has(status)) needsYou++;
+      await record('amazon', o.url, { title: res.title, url: o.url, status, store: res.store, code: res.code });
+      if (status === 'claimed') claimed++;
+      else if (status === 'owned' && before && ATTENTION.has(before.status)) byYou++;
+      else if (ATTENTION.has(status)) needsYou++;
     }
   });
-  return summary(claimed, seen, needsYou);
+  return summary(claimed, seen, needsYou, byYou);
 }
 
 const PLATFORMS = { gog, steam, epic, amazon };
