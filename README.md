@@ -87,10 +87,11 @@ After that you don't need to press anything. With Auto-claim on, FreeClaim check
 |---|---|---|
 | GOG | Calls `gog.com/giveaway/claim`, the same call vogler's tool uses | None |
 | Steam | Finds 100%-off "free to keep" games and adds the free licence | None (a minimized page only if Steam refuses the background request) |
-| Epic | Reads Epic's free-games list, opens checkout for each new $0 game and clicks *Place Order* | Minimized and muted, then closed |
-| Prime / Luna | Opens `luna.amazon.com/claims`, clicks *Get game* / *Claim* on new offers and saves any key | Minimized and muted, then closed |
+| Epic | Reads Epic's free-games list, opens checkout for each new $0 game and clicks *Place Order* | Hidden, muted background tab, then closed |
+| Prime / Luna | Opens `luna.amazon.com/claims`, clicks *Get game* / *Claim* on new offers and saves any key | Hidden, muted background tab, then closed |
 
-- It runs about 2 minutes after the browser starts, then every 12 hours while the browser is open. It never runs more than once every 6 hours by itself.
+- It checks every 12 hours. Every 30 minutes it looks whether 12 hours have passed since the last check, so a check missed while your Mac was asleep or the browser was closed is caught up within half an hour.
+- Epic and Luna have no claim API, so they need a real page. FreeClaim opens it in a background tab that never takes focus, so your Mac doesn't switch windows. Firefox hides that tab from the tab bar completely; it may show a one-time note that an extension is hiding tabs. Chrome and Brave show it briefly at the end of the tab bar.
 - It uses the accounts you're already signed into in that browser. It never sees or stores your passwords.
 - It **never solves captchas**. If Epic shows one, the game goes into the **Needs you** tab. Claim it yourself with the **Claim it** button; on the next run FreeClaim only *checks* the store page (it never opens checkout again for that game), and once the game is in your library it moves to **Claimed by you**. You can also press **I claimed it** to move it straight away.
 - If a store gets stuck, FreeClaim gives up on that store after 6 minutes and moves on to the next one.
@@ -127,7 +128,7 @@ node build.js
 ```
 That rebuilds the `chrome/` and `firefox/` folders. Then click the reload icon on FreeClaim in your browser's extensions page.
 
-**Show claim windows (debug)** in the popup makes the Epic and Luna windows visible, so you can watch what they do.
+**Show claim windows (debug)** in the popup opens the Epic and Luna pages in a visible window instead, so you can watch what they do.
 
 ## Notes
 

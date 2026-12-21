@@ -13,7 +13,7 @@ const hosts = [
 const base = {
   manifest_version: 3,
   name: 'FreeClaim',
-  version: '1.1.0',
+  version: '1.2.0',
   description: 'Quietly claims free games from Epic, GOG, Steam and Prime (Amazon Luna) and keeps a history.',
   permissions: ['storage', 'alarms', 'cookies'],
   host_permissions: hosts,
@@ -32,6 +32,7 @@ const targets = {
   firefox: {
     ...base,
     background: { scripts: ['background.js'] },
+    permissions: [...base.permissions, 'tabHide'], // lets Firefox hide the work tab from the tab bar
     browser_specific_settings: { gecko: { id: 'freeclaim@yash.local', strict_min_version: '142.0', data_collection_permissions: { required: ['none'] } } },
   },
 };

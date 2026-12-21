@@ -40,7 +40,6 @@ async function render() {
     await ext.storage.local.get(['settings', 'status', 'history', 'lastRun', 'running']);
   const enabled = { epic: true, gog: true, steam: true, amazon: true, ...(settings.enabled || {}) };
   const auto = settings.auto !== false;
-  const alarm = await ext.alarms.get('freeclaim-run');
 
   // header + auto switch
   $('run').disabled = !!running;
@@ -48,8 +47,10 @@ async function render() {
   $('last').textContent = running ? 'Checking stores…' : `Last checked ${ago(lastRun)}`;
   $('auto').checked = auto;
   $('autoRow').classList.toggle('off', !auto);
+  const due = (lastRun || 0) + 12 * 3600e3;
   $('autoHint').textContent = !auto ? 'Off: it only runs when you press Run now'
-    : alarm ? `On · next check ${until(alarm.scheduledTime)}, then every 12 hours` : 'On · checks every 12 hours while the browser is open';
+    : running ? 'On · checking now' : due <= Date.now() ? 'On · next check within 30 minutes'
+    : `On · next check ${until(due)} (every 12 hours, catches up after sleep)`;
   $('showWindows').checked = !!settings.showWindows;
 
   // stores

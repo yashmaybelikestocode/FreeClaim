@@ -5,8 +5,10 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 
 const ALARM = 'freeclaim-run';
-const PERIOD_MIN = 12 * 60;                 // check every 12 hours while the browser is open
-const MIN_GAP_MS = 6 * 60 * 60 * 1000;       // automatic runs never closer than 6 hours apart
+const TICK_MIN = 30;                         // look every 30 minutes whether a check is due
+const DUE_MS = 12 * 60 * 60 * 1000;          // a check is due 12 hours after the last one
+// (a 30-minute tick instead of one 12-hour timer means a check missed while the Mac
+//  was asleep or the browser was closed is caught up within half an hour)
 const PLATFORM_TIMEOUT_MS = 6 * 60 * 1000;   // one store can never block the others for long
 const DEFAULT_SETTINGS = {
   auto: true,                                 // the one switch: keep claiming by itself
@@ -33,7 +35,7 @@ async function applyAuto(runSoon) {
   const cfg = await settings();
   await ext.alarms.clear(ALARM);
   if (!cfg.auto) return;
-  ext.alarms.create(ALARM, { delayInMinutes: runSoon ? 0.5 : 2, periodInMinutes: PERIOD_MIN });
+  ext.alarms.create(ALARM, { delayInMinutes: runSoon ? 0.5 : 1, periodInMinutes: TICK_MIN });
 }
 
 // ---------- storage helpers ----------
@@ -95,7 +97,7 @@ async function runAll(manual) {
   if (!manual) {
     const cfg = await settings();
     if (!cfg.auto) return;
-    if (Date.now() - (await get('lastRun', 0)) < MIN_GAP_MS) return;
+    if (Date.now() - (await get('lastRun', 0)) < DUE_MS) return;
   }
   running = true;
   await set({ running: true, runningSince: Date.now() });
@@ -117,7 +119,9 @@ async function runAll(manual) {
   } finally {
     clearInterval(keepAlive);
     for (const w of openWindows) ext.windows.remove(w).catch(() => {});
+    for (const t of openTabs) ext.tabs.remove(t).catch(() => {});
     openWindows.clear();
+    openTabs.clear();
     running = false;
     await set({ running: false, lastRun: Date.now() });
   }
@@ -157,14 +161,33 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const jobs = new Map();    // tabId -> job for the content script
 const waiters = new Map(); // tabId -> { jobId, resolve }
 const openWindows = new Set();
+const openTabs = new Set();
 
+// Opens a work tab that you never see and that never takes focus:
+// a background tab in a window you already have open, hidden from the tab bar
+// where the browser allows it (Firefox). Only if no browser window is open does
+// it fall back to a minimized window.
 async function withHiddenTab(cfg, fn) {
-  const win = await ext.windows.create({ url: 'about:blank', state: cfg.showWindows ? 'normal' : 'minimized' });
-  openWindows.add(win.id);
-  const tabId = win.tabs[0].id;
+  let tabId, winId = null;
+  const win = cfg.showWindows ? null : await ext.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  if (win && win.id !== undefined) {
+    const tab = await ext.tabs.create({ windowId: win.id, url: 'about:blank', active: false });
+    tabId = tab.id;
+    openTabs.add(tabId);
+    try { if (ext.tabs.hide) await ext.tabs.hide(tabId); } catch { /* hiding is a Firefox extra */ }
+  } else {
+    const w = await ext.windows.create({ url: 'about:blank', state: cfg.showWindows ? 'normal' : 'minimized' });
+    winId = w.id;
+    tabId = w.tabs[0].id;
+    openWindows.add(winId);
+  }
   try { await ext.tabs.update(tabId, { muted: true }); } catch { /* not critical */ }
   try { return await fn(tabId); }
-  finally { jobs.delete(tabId); openWindows.delete(win.id); ext.windows.remove(win.id).catch(() => {}); }
+  finally {
+    jobs.delete(tabId);
+    if (winId !== null) { openWindows.delete(winId); ext.windows.remove(winId).catch(() => {}); }
+    else { openTabs.delete(tabId); ext.tabs.remove(tabId).catch(() => {}); }
+  }
 }
 
 async function visit(tabId, url, job, timeoutMs = 60000) {

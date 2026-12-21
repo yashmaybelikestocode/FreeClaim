@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "FreeClaim",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Quietly claims free games from Epic, GOG, Steam and Prime (Amazon Luna) and keeps a history.",
   "permissions": [
     "storage",
     "alarms",
-    "cookies"
+    "cookies",
+    "tabHide"
   ],
   "host_permissions": [
     "https://*.epicgames.com/*",
